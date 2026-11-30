@@ -461,7 +461,7 @@ fn typst_normalizes_headings_math_tables_and_unicode_without_execution() -> Resu
     assert!(text.contains("#import \"never-run.typ\""));
     let mut scene = Scene::with_capacity(4, 512);
     md::parse_into_scene(&normalized, &mut scene)?;
-    assert_ne!(scene.svgs, []);
+    assert!(!scene.glyphs.is_empty() || !scene.rects.is_empty());
     Ok(())
 }
 

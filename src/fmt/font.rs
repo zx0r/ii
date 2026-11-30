@@ -21,25 +21,48 @@ pub const GLYPH_W_EM: f32 = GLYPH_H_EM * 0.54;
 const MONO_EM: f32 = GLYPH_W_EM * 1.32;
 const NON_ASCII_EM: f32 = 1.0;
 
+const ADVANCE_EM: [f32; 128] = {
+    let mut lut = [0.0_f32; 128];
+    let mut i = 0;
+    while i < 128 {
+        let pct = ADVANCE_PCT[i];
+        if pct != 0 {
+            #[expect(
+                clippy::suboptimal_flops,
+                reason = "const initializer cannot call f32::mul_add"
+            )]
+            {
+                lut[i] = MONO_EM * 0.75 + (pct as f32) * 0.0025;
+            }
+        }
+        i += 1;
+    }
+    lut
+};
+
 /// Advance of `ch` in em units (`font_px` multiplier).
 #[inline]
 #[must_use]
-pub fn advance_em(ch: char) -> f32 {
+pub const fn advance_em(ch: char) -> f32 {
     let code = ch as u32;
     if code >= 128 {
         return NON_ASCII_EM;
     }
-    let pct = ADVANCE_PCT[code as usize];
-    if pct == 0 {
-        return 0.0;
-    }
-    MONO_EM.mul_add(0.75, f32::from(pct) * 0.0025)
+    ADVANCE_EM[code as usize]
 }
 
 /// Estimate pixel width of UTF-8 text at `font_px` for initial layout.
 #[inline]
 #[must_use]
 pub fn measure_str(text: &str, font_px: f32) -> f32 {
+    let bytes = text.as_bytes();
+    if bytes.is_ascii() {
+        let mut sum = 0.0_f32;
+        for &b in bytes {
+            sum += ADVANCE_EM[usize::from(b & 0x7F)];
+        }
+        return sum * font_px;
+    }
     text.chars().map(advance_em).sum::<f32>() * font_px
 }
 

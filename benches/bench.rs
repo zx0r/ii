@@ -117,6 +117,57 @@ fn bench_stream_frontends(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_tex_stages(c: &mut Criterion) {
+    let math = r"\begin{aligned} \mathcal{L}(\theta) &= \sum_{i=1}^{N} \left[ y_i \log \frac{1}{1 + \exp(-\theta^T x_i)} \right] \end{aligned}";
+    let nodes = ratex_parser::parse(math).ok();
+    let opts = ratex_layout::LayoutOptions::default().with_style(ratex_types::MathStyle::Display);
+    let lbox = nodes.as_ref().map(|n| ratex_layout::layout(n, &opts));
+    let dlist = lbox.as_ref().map(ratex_layout::to_display_list);
+    let svg_opts = ratex_svg::SvgOptions {
+        font_size: 12.24,
+        padding: 1.2,
+        embed_glyphs: true,
+        ..ratex_svg::SvgOptions::default()
+    };
+    let mut group = c.benchmark_group("tex_stages");
+    group.bench_function("1_parse", |b| {
+        b.iter(|| ratex_parser::parse(black_box(math)).is_ok());
+    });
+    if let (Some(nodes), Some(lbox), Some(dlist)) = (&nodes, &lbox, &dlist) {
+        group.bench_function("2_layout", |b| {
+            b.iter(|| ratex_layout::layout(black_box(nodes), &opts).width);
+        });
+        group.bench_function("3_display_list", |b| {
+            b.iter(|| ratex_layout::to_display_list(black_box(lbox)).items.len());
+        });
+        group.bench_function("4_svg_embed_glyphs", |b| {
+            b.iter(|| {
+                ratex_svg::render_to_svg_with_color_syntax(
+                    black_box(dlist),
+                    &svg_opts,
+                    ratex_svg::SvgColorSyntax::Rgb,
+                )
+                .len()
+            });
+        });
+        let plain = ratex_svg::SvgOptions {
+            embed_glyphs: false,
+            ..svg_opts.clone()
+        };
+        group.bench_function("4b_svg_text_only", |b| {
+            b.iter(|| {
+                ratex_svg::render_to_svg_with_color_syntax(
+                    black_box(dlist),
+                    &plain,
+                    ratex_svg::SvgColorSyntax::Rgb,
+                )
+                .len()
+            });
+        });
+    }
+    group.finish();
+}
+
 fn bench_cache_hit_zero_alloc(c: &mut Criterion) {
     let Some(tag) = Tag::new(42) else { return };
     let mut cache = Cache::new();
@@ -211,6 +262,7 @@ criterion_group!(
     benches,
     bench_scan_throughput,
     bench_stream_frontends,
+    bench_tex_stages,
     bench_cache_hit_zero_alloc,
     bench_full_pipeline_warm
 );

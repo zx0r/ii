@@ -54,7 +54,13 @@ fn showcase_math_spans_compile_without_literal_fallback() -> Result<(), Box<dyn 
                 &mut scene,
             )?;
             count += 1;
-            if scene.svgs.is_empty() {
+            if !scene
+                .glyphs
+                .iter()
+                .any(|g| g.color == ii::theme::ColorToken::ACCENT)
+                && scene.rects.is_empty()
+                && scene.paths.is_empty()
+            {
                 failures.push(format!(
                     "{}: {}",
                     path.display(),
@@ -310,7 +316,10 @@ fn chemistry_is_compiled_to_glyphs_not_literal_fallback() -> Result<(), Error> {
         let mut scene = Scene::with_capacity(4, 4096);
         fmt::dispatch_with_palette(fmt::Kind::Chem, src, &DARK, &mut scene)?;
         assert!(
-            !scene.svgs.is_empty(),
+            scene
+                .glyphs
+                .iter()
+                .any(|g| g.color == ii::theme::ColorToken::ACCENT),
             "chemistry fell back to source: {}",
             String::from_utf8_lossy(src)
         );

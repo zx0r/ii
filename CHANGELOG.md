@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-11-30
+
+### Changed
+
+- **Native TeX/Math Scene Pipeline**: Emit `ratex-layout` `DisplayList` primitives directly into `Scene` with a thread-local 4-way L1 cache and precomputed ASCII font metrics, bypassing SVG generation on the hot path.
+
 ## [0.1.0] - 2026-11-24
 
 ### Added
@@ -25,5 +31,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Sans-I/O Architecture**: Core foundation for flat `Error` enum, `Cfg`/`Viewport` primitives, and terminal cell geometry metrics (`TIOCGWINSZ`).
 - **Scratch Arena & IR**: 16 B `Span`, 4-bit `Kind` LUT, and frame-local arena memory management.
 
+[0.1.1]: https://github.com/zx0r/ii/releases/tag/v0.1.1
 [0.1.0]: https://github.com/zx0r/ii/releases/tag/v0.1.0
 [0.0.0]: https://github.com/zx0r/ii/releases/tag/v0.0.0

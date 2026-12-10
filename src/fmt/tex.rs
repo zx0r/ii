@@ -2,6 +2,7 @@
 //! Zero-copy fast-path when no `\ce{...}` macro is present.
 
 use core::cell::RefCell;
+use std::{borrow::Cow, sync::OnceLock};
 
 use crate::{
     err::Error,
@@ -9,7 +10,114 @@ use crate::{
     scene::{GlyphRun, Path, Rect, Scene, Verb},
     theme::{self, ColorToken, Palette},
 };
+use ratex_font::FontId;
 use ratex_types::{display_item::DisplayItem, path_command::PathCommand};
+use skrifa::{FontRef, MetadataProvider as _};
+
+const KATEX_FONT_FILES: [&str; 20] = [
+    "KaTeX_AMS-Regular.ttf",
+    "KaTeX_Caligraphic-Bold.ttf",
+    "KaTeX_Caligraphic-Regular.ttf",
+    "KaTeX_Fraktur-Bold.ttf",
+    "KaTeX_Fraktur-Regular.ttf",
+    "KaTeX_Main-Bold.ttf",
+    "KaTeX_Main-BoldItalic.ttf",
+    "KaTeX_Main-Italic.ttf",
+    "KaTeX_Main-Regular.ttf",
+    "KaTeX_Math-BoldItalic.ttf",
+    "KaTeX_Math-Italic.ttf",
+    "KaTeX_SansSerif-Bold.ttf",
+    "KaTeX_SansSerif-Italic.ttf",
+    "KaTeX_SansSerif-Regular.ttf",
+    "KaTeX_Script-Regular.ttf",
+    "KaTeX_Size1-Regular.ttf",
+    "KaTeX_Size2-Regular.ttf",
+    "KaTeX_Size3-Regular.ttf",
+    "KaTeX_Size4-Regular.ttf",
+    "KaTeX_Typewriter-Regular.ttf",
+];
+const MAIN_REGULAR_SLOT: u8 = 8;
+/// Canonical terminal cell height matching `image::Context::vector_scale` (`cell_h / 18.0`).
+/// With `em == CANONICAL_CELL_H`, `1 KaTeX em === 1.0 * terminal cell_h` (`KaTeX`'s 1.21em optical
+/// ratio cancels ~1.2 terminal line-height), so the terminal's `cell_h` owns the final glyph size.
+const CANONICAL_CELL_H: f64 = 18.0;
+
+static KATEX_FACES: OnceLock<[Option<FontRef<'static>>; 20]> = OnceLock::new();
+
+fn katex_slot(font: &str) -> u8 {
+    match font {
+        "AMS-Regular" => 0,
+        "Caligraphic-Bold" => 1,
+        "Caligraphic-Regular" => 2,
+        "Fraktur-Bold" => 3,
+        "Fraktur-Regular" => 4,
+        "Main-Bold" => 5,
+        "Main-BoldItalic" => 6,
+        "Main-Italic" => 7,
+        "Math-BoldItalic" => 9,
+        "Math-Italic" => 10,
+        "SansSerif-Bold" => 11,
+        "SansSerif-Italic" => 12,
+        "SansSerif-Regular" => 13,
+        "Script-Regular" => 14,
+        "Size1-Regular" => 15,
+        "Size2-Regular" => 16,
+        "Size3-Regular" => 17,
+        "Size4-Regular" => 18,
+        "Typewriter-Regular" => 19,
+        _ => MAIN_REGULAR_SLOT,
+    }
+}
+
+pub(crate) fn katex_face_by_slot(slot: u8) -> Option<&'static FontRef<'static>> {
+    let faces = KATEX_FACES.get_or_init(|| {
+        core::array::from_fn(
+            |i| match ratex_katex_fonts::ttf_bytes(KATEX_FONT_FILES[i])? {
+                Cow::Borrowed(bytes) => FontRef::new(bytes).ok(),
+                Cow::Owned(_) => None,
+            },
+        )
+    });
+    faces
+        .get(usize::from(slot))
+        .and_then(Option::as_ref)
+        .or_else(|| faces[usize::from(MAIN_REGULAR_SLOT)].as_ref())
+}
+
+/// Emit a compact 20-byte `KaTeX` `GlyphRun` (zero `points`/`verbs`/`text_pool` allocation).
+/// Returns `true` if the glyph exists in the embedded `KaTeX` font.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Q12.4 font_q4 is clamped to 1..=u16::MAX"
+)]
+fn emit_katex_glyph(
+    scene: &mut Scene,
+    font: &str,
+    char_code: u32,
+    px: f32,
+    py: f32,
+    glyph_em: f32,
+) -> bool {
+    let font_id = FontId::parse(font).unwrap_or(FontId::MainRegular);
+    if matches!(
+        font_id,
+        FontId::CjkRegular | FontId::CjkFallback | FontId::EmojiFallback
+    ) {
+        return false;
+    }
+    let slot = katex_slot(font);
+    let Some(face) = katex_face_by_slot(slot) else {
+        return false;
+    };
+    let ch = ratex_font::katex_ttf_glyph_char(font_id, char_code);
+    let Some(gid) = face.charmap().map(ch).filter(|g| g.to_u32() != 0) else {
+        return false;
+    };
+    let font_q4 = (glyph_em * 16.0).round().clamp(1.0, f32::from(u16::MAX)) as u16;
+    scene.push_katex_glyph(px, py, gid.to_u32(), ColorToken::ACCENT, font_q4, slot);
+    true
+}
 
 #[inline]
 fn strip_delims(src: &[u8]) -> &[u8] {
@@ -53,11 +161,9 @@ fn compile_expr(
     let opts = ratex_layout::LayoutOptions::default().with_style(style);
     let lbox = ratex_layout::layout(&nodes, &opts);
     let display_list = ratex_layout::to_display_list(&lbox);
-    // Canonical 18px terminal cell; image::Context scales this with actual DPI.
-    // ratex's 40pt/10pt defaults turn an inline glyph into a four-row poster.
     let svg_opts = ratex_svg::SvgOptions {
-        font_size: if display { 12.24 } else { 11.7 },
-        padding: 1.2,
+        font_size: CANONICAL_CELL_H,
+        padding: CANONICAL_CELL_H * 0.05,
         embed_glyphs: true,
         ..ratex_svg::SvgOptions::default()
     };
@@ -210,8 +316,8 @@ fn emit_display_list(expr: &str, display: bool, scene: &mut Scene) -> Result<f32
     let lbox = ratex_layout::layout(&nodes, &opts);
     let dlist = ratex_layout::to_display_list(&lbox);
 
-    let em = if display { 12.24_f64 } else { 11.7_f64 };
-    let pad = 1.2_f64;
+    let em = CANONICAL_CELL_H;
+    let pad = CANONICAL_CELL_H * 0.05;
     let oy = f64::from(scene.height) + pad;
 
     for item in &dlist.items {
@@ -224,6 +330,11 @@ fn emit_display_list(expr: &str, display: bool, scene: &mut Scene) -> Result<f32
                 char_code,
                 ..
             } => {
+                let px = x.mul_add(em, pad) as f32;
+                let py = y.mul_add(em, oy) as f32;
+                if emit_katex_glyph(scene, font, *char_code, px, py, (scale * em) as f32) {
+                    continue;
+                }
                 let ch = map_math_char(font, *char_code);
                 if ch.is_control() || ch == ' ' {
                     continue;
@@ -232,14 +343,7 @@ fn emit_display_list(expr: &str, display: bool, scene: &mut Scene) -> Result<f32
                 let font_px = (scale * em * size_mult).round().clamp(1.0, 255.0) as u16;
                 let mut utf8 = [0u8; 4];
                 let s = ch.encode_utf8(&mut utf8);
-                scene.push_text_styled(
-                    x.mul_add(em, pad) as f32,
-                    y.mul_add(em, oy) as f32,
-                    s,
-                    ColorToken::ACCENT,
-                    font_px,
-                    flags,
-                );
+                scene.push_text_styled(px, py, s, ColorToken::ACCENT, font_px, flags);
             }
             DisplayItem::Line {
                 x,
@@ -453,7 +557,9 @@ impl CachedScene {
         let verb_base = u32::try_from(snap.verbs).unwrap_or(0);
         for g in &mut self.glyphs {
             g.y -= snap.height;
-            g.text_off = g.text_off.saturating_sub(text_base);
+            if g.flags & GlyphRun::KATEX == 0 {
+                g.text_off = g.text_off.saturating_sub(text_base);
+            }
         }
         for r in &mut self.rects {
             r.y -= snap.height;
@@ -506,7 +612,9 @@ impl CachedScene {
         scene.text_pool.extend_from_slice(&self.text_pool);
         for g in &mut scene.glyphs[g_start..] {
             g.y += y_off;
-            g.text_off += base_text;
+            if g.flags & GlyphRun::KATEX == 0 {
+                g.text_off += base_text;
+            }
         }
         for r in &mut scene.rects[r_start..] {
             r.y += y_off;

@@ -325,10 +325,11 @@ fn chemistry_is_compiled_to_glyphs_not_literal_fallback() -> Result<(), Error> {
         let mut scene = Scene::with_capacity(4, 4096);
         fmt::dispatch_with_palette(fmt::Kind::Chem, src, &DARK, &mut scene)?;
         assert!(
-            scene
-                .glyphs
-                .iter()
-                .any(|g| g.color == ii::theme::ColorToken::ACCENT),
+            !scene.paths.is_empty()
+                || scene
+                    .glyphs
+                    .iter()
+                    .any(|g| g.color == ii::theme::ColorToken::ACCENT),
             "chemistry fell back to source: {}",
             String::from_utf8_lossy(src)
         );

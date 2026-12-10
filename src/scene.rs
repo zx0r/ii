@@ -13,7 +13,8 @@ pub struct GlyphRun {
     pub font_size: u16,
     pub color: ColorToken,
     pub flags: u8,
-    pub _pad: [u8; 2],
+    pub font_slot: u8,
+    pub _pad: u8,
 }
 const _: () = assert!(size_of::<GlyphRun>() == 20);
 
@@ -23,6 +24,9 @@ impl GlyphRun {
     pub const MONO: u8 = 1 << 2;
     pub const UNDERLINE: u8 = 1 << 3;
     pub const STRIKE: u8 = 1 << 4;
+    /// Direct `KaTeX` glyph: `text_off` stores `skrifa::GlyphId`, `font_slot` selects the
+    /// embedded `KaTeX` face, and `font_size` is Q12.4 fixed-point pixels (`em * 16`).
+    pub const KATEX: u8 = 1 << 5;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -257,7 +261,31 @@ impl Scene {
             font_size,
             color,
             flags,
-            _pad: [0; 2],
+            font_slot: 0,
+            _pad: 0,
+        });
+    }
+
+    #[inline]
+    pub fn push_katex_glyph(
+        &mut self,
+        x: f32,
+        y: f32,
+        glyph_id: u32,
+        color: ColorToken,
+        font_q4: u16,
+        font_slot: u8,
+    ) {
+        self.glyphs.push(GlyphRun {
+            x,
+            y,
+            text_off: glyph_id,
+            text_len: 0,
+            font_size: font_q4,
+            color,
+            flags: GlyphRun::KATEX,
+            font_slot,
+            _pad: 0,
         });
     }
 
@@ -277,6 +305,9 @@ impl Scene {
     #[inline]
     #[must_use]
     pub fn text(&self, glyph: &GlyphRun) -> &str {
+        if glyph.flags & GlyphRun::KATEX != 0 {
+            return "";
+        }
         self.slice_text(glyph.text_off, glyph.text_len)
     }
 

@@ -8,21 +8,20 @@ use crate::{
 };
 
 // Each process scans system fonts at most once. Math outlines need no system lookup.
-static FONTS: std::sync::OnceLock<std::sync::Arc<resvg::usvg::fontdb::Database>> =
-    std::sync::OnceLock::new();
+static FONTS: std::sync::OnceLock<resvg::usvg::FontdbResolver> = std::sync::OnceLock::new();
 
-fn svg_options(src: &[u8]) -> resvg::usvg::Options<'static> {
-    let mut options = resvg::usvg::Options::default();
+fn svg_resolvers(src: &[u8]) -> resvg::usvg::Resolvers<'static> {
+    let mut resolvers = resvg::usvg::Resolvers::default();
     if memchr::memmem::find(src, b"<text").is_some() {
-        options.fontdb = FONTS
-            .get_or_init(|| {
+        resolvers.font = FONTS.get_or_init(|| {
+            resvg::usvg::FontdbResolver::new(|| {
                 let mut fonts = resvg::usvg::fontdb::Database::new();
                 fonts.load_system_fonts();
-                std::sync::Arc::new(fonts)
+                fonts
             })
-            .clone();
+        });
     }
-    options
+    resolvers
 }
 
 pub const MAX_DIM: u32 = 4096;
@@ -530,6 +529,91 @@ fn draw_scene_path(
     }
 }
 
+struct TinySkiaPen<'a> {
+    pb: &'a mut tiny_skia::PathBuilder,
+    px: f32,
+    py: f32,
+}
+
+impl skrifa::outline::OutlinePen for TinySkiaPen<'_> {
+    #[inline]
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.pb.move_to(self.px + x, self.py - y);
+    }
+
+    #[inline]
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.pb.line_to(self.px + x, self.py - y);
+    }
+
+    #[inline]
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        self.pb
+            .quad_to(self.px + cx0, self.py - cy0, self.px + x, self.py - y);
+    }
+
+    #[inline]
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        self.pb.cubic_to(
+            self.px + cx0,
+            self.py - cy0,
+            self.px + cx1,
+            self.py - cy1,
+            self.px + x,
+            self.py - y,
+        );
+    }
+
+    #[inline]
+    fn close(&mut self) {
+        self.pb.close();
+    }
+}
+
+fn flush_katex_batch(
+    pb: &mut tiny_skia::PathBuilder,
+    color: crate::theme::ColorToken,
+    palette: &Palette,
+    pixmap: &mut tiny_skia::PixmapMut<'_>,
+) {
+    let builder = core::mem::take(pb);
+    let Some(path) = builder.finish() else {
+        return;
+    };
+    let mut paint = make_paint(palette.color(color));
+    paint.colorspace = tiny_skia::ColorSpace::Gamma2;
+    pixmap.fill_path(
+        &path,
+        &paint,
+        tiny_skia::FillRule::Winding,
+        tiny_skia::Transform::identity(),
+        None,
+    );
+    *pb = path.clear();
+}
+
+fn append_katex_glyph(glyph: &GlyphRun, scale: f32, pb: &mut tiny_skia::PathBuilder) {
+    use skrifa::{
+        GlyphId, MetadataProvider as _,
+        instance::{LocationRef, Size},
+        outline::DrawSettings,
+    };
+    let Some(face) = crate::fmt::tex::katex_face_by_slot(glyph.font_slot) else {
+        return;
+    };
+    let Some(outline) = face.outline_glyphs().get(GlyphId::new(glyph.text_off)) else {
+        return;
+    };
+    let size = (f32::from(glyph.font_size) / 16.0) * scale;
+    let settings = DrawSettings::unhinted(Size::new(size), LocationRef::default());
+    let mut pen = TinySkiaPen {
+        pb,
+        px: glyph.x * scale,
+        py: glyph.y * scale,
+    };
+    let _ = outline.draw(settings, &mut pen);
+}
+
 fn draw_scene_svgs(
     scene: &Scene,
     scale: f32,
@@ -540,8 +624,12 @@ fn draw_scene_svgs(
     }
     for emb in &scene.svgs {
         let raw = scene.svg_bytes(emb);
-        let tree =
-            resvg::usvg::Tree::from_data(raw, &svg_options(raw)).map_err(|_| Error::SvgParse)?;
+        let tree = resvg::usvg::Tree::from_data(
+            raw,
+            &resvg::usvg::Options::default(),
+            &svg_resolvers(raw),
+        )
+        .map_err(|_| Error::SvgParse)?;
         let (tw, th) = (tree.size().width(), tree.size().height());
         let sx = if tw.is_finite() && tw > 0.0 && emb.w > 0.0 {
             (emb.w / tw) * scale
@@ -570,7 +658,9 @@ pub fn rasterize(
     max_width_px: u16,
     rgba: &mut Vec<u8>,
 ) -> Result<(u16, u16, u16, u16), Error> {
-    let tree = resvg::usvg::Tree::from_data(svg, &svg_options(svg)).map_err(|_| Error::SvgParse)?;
+    let tree =
+        resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default(), &svg_resolvers(svg))
+            .map_err(|_| Error::SvgParse)?;
     let fit = fit_vector(
         (tree.size().width(), tree.size().height()),
         (max_width_px, u16::MAX),
@@ -689,8 +779,20 @@ pub(crate) fn rasterize_scene_fitted(
     draw_scene_svgs(scene, scale, &mut pixmap)?;
 
     let canvas_w = f32::from(w);
+    let mut katex_pb = tiny_skia::PathBuilder::new();
+    let mut katex_color: Option<crate::theme::ColorToken> = None;
     for glyph in &scene.glyphs {
         if glyph.font_size == 0 {
+            continue;
+        }
+        if glyph.flags & GlyphRun::KATEX != 0 {
+            if let Some(prev) = katex_color
+                && prev != glyph.color
+            {
+                flush_katex_batch(&mut katex_pb, prev, palette, &mut pixmap);
+            }
+            katex_color = Some(glyph.color);
+            append_katex_glyph(glyph, scale, &mut katex_pb);
             continue;
         }
         append_text(
@@ -706,11 +808,18 @@ pub(crate) fn rasterize_scene_fitted(
             &mut labels,
         );
     }
+    if let Some(color) = katex_color {
+        flush_katex_batch(&mut katex_pb, color, palette, &mut pixmap);
+    }
 
     labels.push_str("</svg>");
     if memchr::memmem::find(labels.as_bytes(), b"<text").is_some() {
-        let tree = resvg::usvg::Tree::from_data(labels.as_bytes(), &svg_options(labels.as_bytes()))
-            .map_err(|_| Error::SvgParse)?;
+        let tree = resvg::usvg::Tree::from_data(
+            labels.as_bytes(),
+            &resvg::usvg::Options::default(),
+            &svg_resolvers(labels.as_bytes()),
+        )
+        .map_err(|_| Error::SvgParse)?;
         resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap);
     }
 
@@ -822,8 +931,12 @@ pub fn rasterize_svg_snapped(
     cell_h: u16,
     rgba_out: &mut Vec<u8>,
 ) -> Result<(u16, u16), Error> {
-    let tree = resvg::usvg::Tree::from_data(svg_data, &svg_options(svg_data))
-        .map_err(|_| Error::SvgParse)?;
+    let tree = resvg::usvg::Tree::from_data(
+        svg_data,
+        &resvg::usvg::Options::default(),
+        &svg_resolvers(svg_data),
+    )
+    .map_err(|_| Error::SvgParse)?;
     let (src_w, src_h) = (tree.size().width(), tree.size().height());
 
     let layout = scale_down_and_snap(src_w, src_h, cols, rows, cell_w, cell_h)?;

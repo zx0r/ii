@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-11
+
+### Changed
+
+- **Direct KaTeX Outline Rendering**: Render math formulas directly from embedded `ratex-katex-fonts` via `skrifa 0.50` into batched `tiny-skia` paths with `ColorSpace::Gamma2` optical blending and compact 20-byte `GlyphRun` encoding (`parse_tex_into_scene`: `43.6 ns`, `parse_chem_into_scene`: `76.8 ns`).
+- **Terminal-Driven Math Sizing**: Align `1 KaTeX em` to `1.0 × terminal cell_h` so formula scale follows the terminal's own font metrics while TeX `MathStyle` handles inline/display proportions.
+
 ## [0.1.2] - 2026-12-10
 
 ### Added
@@ -41,6 +48,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Sans-I/O Architecture**: Core foundation for flat `Error` enum, `Cfg`/`Viewport` primitives, and terminal cell geometry metrics (`TIOCGWINSZ`).
 - **Scratch Arena & IR**: 16 B `Span`, 4-bit `Kind` LUT, and frame-local arena memory management.
 
+[0.1.3]: https://github.com/zx0r/ii/releases/tag/v0.1.3
 [0.1.2]: https://github.com/zx0r/ii/releases/tag/v0.1.2
 [0.1.1]: https://github.com/zx0r/ii/releases/tag/v0.1.1
 [0.1.0]: https://github.com/zx0r/ii/releases/tag/v0.1.0

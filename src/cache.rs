@@ -93,7 +93,7 @@ pub fn blake3_key(
         fg_rgb[1],
         fg_rgb[2],
         u8::from(is_dark),
-        3,
+        4,
     ];
     let mut hasher = blake3::Hasher::new();
     hasher.update(&meta);

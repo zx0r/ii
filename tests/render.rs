@@ -187,6 +187,15 @@ fn showcase_corpus_dispatches_and_rasterizes_without_panic()
             count += 1;
             continue;
         }
+        if kind == fmt::Kind::Pdf {
+            let doc = fmt::pdf::Doc::open(&data)?;
+            let cache = hayro::RenderCache::new();
+            let (w, h) = doc.render_page(0, &cache, 640, &mut rgba)?;
+            assert!(w > 0 && h > 0);
+            assert_eq!(rgba.len(), usize::from(w) * usize::from(h) * 4);
+            count += 1;
+            continue;
+        }
         scene.clear();
         let res = fmt::dispatch_into_scene(&data, ext, &mut scene);
         assert!(

@@ -12,6 +12,7 @@ pub mod json;
 pub mod md;
 pub mod mdx;
 pub mod mermaid;
+pub mod pdf;
 pub mod svg;
 pub mod tex;
 pub mod typst;
@@ -43,6 +44,7 @@ pub enum Kind {
     Typst = 13,
     Mdx = 14,
     Html = 15,
+    Pdf = 16,
 }
 
 impl Kind {
@@ -63,6 +65,7 @@ const EXT_MAP: &[(&[&str], Kind)] = &[
     (&["dot", "gv"], Kind::Dot),
     (&["svg", "svgz"], Kind::Svg),
     (&["png"], Kind::Png),
+    (&["pdf"], Kind::Pdf),
     (&["csv"], Kind::Csv),
     (&["tsv"], Kind::Tsv),
     (&["vl", "vega", "vega-lite", "plotly"], Kind::Chart),
@@ -93,6 +96,9 @@ pub fn detect_kind(src: &[u8], ext: &str) -> Kind {
     }
     if src.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Kind::Png;
+    }
+    if src.starts_with(b"%PDF-") {
+        return Kind::Pdf;
     }
     let head = trim_ascii(src);
     if archive::looks_like_archive(src) {
@@ -165,6 +171,7 @@ pub fn dispatch_with_palette(
         Kind::Chart => chart::parse_with_palette(src, palette, scene),
         Kind::Archive => archive::parse_into_scene(src, scene),
         Kind::Png => Err(Error::PngDecode),
+        Kind::Pdf => Err(Error::PdfDecode),
         Kind::Typst => {
             let mut normalized = Vec::new();
             typst::to_markdown(src, &mut normalized)?;

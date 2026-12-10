@@ -66,7 +66,7 @@ pub struct Scratch {
     pub render: RenderScratch,
     pub lz4: Vec<u8>,
     pub b64: Vec<u8>,
-    png: Vec<u8>,
+    pub(crate) png: Vec<u8>,
     cache: vram::Cache,
 }
 impl Scratch {
@@ -120,6 +120,35 @@ pub fn render(
 
 #[expect(
     clippy::too_many_arguments,
+    reason = "stages pre-rendered RGBA using existing SHM/PNG/raw KGP primitives"
+)]
+pub(crate) fn stage_rgba(
+    rgba: &[u8],
+    params: StageParams,
+    is_remote: bool,
+    shm_room: &mut usize,
+    shm_seq: &mut u32,
+    pid: u32,
+    apc_out: &mut Vec<u8>,
+    b64: &mut Vec<u8>,
+    png: &mut Vec<u8>,
+    limit: usize,
+) -> Result<(), Error> {
+    if !is_remote
+        && rgba.len() <= *shm_room
+        && kitty::stage_shm_bounded(rgba, params, shm_seq, pid, apc_out, limit).is_ok()
+    {
+        *shm_room -= rgba.len();
+        return Ok(());
+    }
+    match kitty::stage_png_bounded(rgba, params, apc_out, b64, png, limit) {
+        Err(Error::PngDecode) => kitty::stage_raw(rgba, params, apc_out, b64, limit),
+        result => result,
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
     reason = "shares caller-owned staging buffers with render"
 )]
 pub(crate) fn render_if(
@@ -150,17 +179,18 @@ pub(crate) fn render_if(
                 rows,
                 is_tmux: ctx.is_tmux,
             };
-            if !ctx.is_remote
-                && rgba.len() <= *shm_room
-                && kitty::stage_shm_bounded(rgba, params, shm_seq, pid, apc_out, limit).is_ok()
-            {
-                *shm_room -= rgba.len();
-            } else {
-                match kitty::stage_png_bounded(rgba, params, apc_out, b64, png, limit) {
-                    Err(Error::PngDecode) => kitty::stage_raw(rgba, params, apc_out, b64, limit)?,
-                    result => result?,
-                }
-            }
+            stage_rgba(
+                rgba,
+                params,
+                ctx.is_remote,
+                shm_room,
+                shm_seq,
+                pid,
+                apc_out,
+                b64,
+                png,
+                limit,
+            )?;
         }
         Ok((w, h, cols, rows, image_id))
     };

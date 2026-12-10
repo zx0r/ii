@@ -251,6 +251,9 @@ fn render_full(
         crate::fmt::tex::document_to_markdown(src, &mut normalized)?;
         return document(&normalized, ctx, dir, scratch, seq, pid, out, anchors);
     }
+    if kind == Kind::Pdf {
+        return render_pdf(src, ctx, dir, scratch, seq, pid, out);
+    }
     if kind == Kind::Md {
         document(src, ctx, dir, scratch, seq, pid, out, anchors)?;
     } else {
@@ -272,6 +275,106 @@ fn render_full(
             end: out.apc.len(),
         });
         ctx.emit_graphic(id, cols, rows, &mut out.ansi);
+    }
+    Ok(())
+}
+
+fn render_pdf(
+    src: &[u8],
+    ctx: ComposeCtx<'_>,
+    dir: Option<BorrowedFd<'_>>,
+    scratch: &mut ComposeScratch,
+    seq: &mut u32,
+    pid: u32,
+    out: &mut ComposeOut,
+) -> Result<(), Error> {
+    let doc = crate::fmt::pdf::Doc::open(src)?;
+    let cache = hayro::RenderCache::new();
+    let mut shm_room = image::SHM_FRAME_BYTES;
+    let mut base = blake3::Hasher::new();
+    base.update(b"ii-pdf-v1");
+    base.update(src);
+    base.update(&ctx.max_w.to_le_bytes());
+    base.update(&ctx.cell_w.to_le_bytes());
+    base.update(&ctx.cell_h.to_le_bytes());
+    let cw = ctx.cell_w.max(1);
+    let ch = ctx.cell_h.max(1);
+    for idx in 0..doc.page_count() {
+        let mut h_id = base.clone();
+        h_id.update(&(idx as u64).to_le_bytes());
+        let key = *h_id.finalize().as_bytes();
+        let (w, h) = if let Some(l2) = dir
+            && let Ok(Some((w, h))) = crate::cache::read_blob(
+                l2,
+                &key,
+                &mut scratch.image.render.rgba_buf,
+                &mut scratch.image.lz4,
+            )
+            && let (Ok(w), Ok(h)) = (u16::try_from(w), u16::try_from(h))
+        {
+            (w, h)
+        } else {
+            let (w, h) =
+                doc.render_page(idx, &cache, ctx.max_w, &mut scratch.image.render.rgba_buf)?;
+            if let Some(l2) = dir {
+                let _ = crate::cache::write_blob(
+                    l2,
+                    &key,
+                    u32::from(w),
+                    u32::from(h),
+                    &scratch.image.render.rgba_buf,
+                    &mut scratch.image.lz4,
+                );
+            }
+            (w, h)
+        };
+        let cols = w.div_ceil(cw).max(1);
+        let rows = h.div_ceil(ch).max(1);
+        let mut raw = [0u8; 8];
+        raw.copy_from_slice(&key[..8]);
+        let image_id = crate::vram::Tag::new(u64::from_le_bytes(raw) | 1)
+            .ok_or(Error::CacheCorrupt)?
+            .image_id()
+            .get();
+        let start = out.apc.len();
+        let placeholder = 1 + usize::from(rows) * (26 + usize::from(cols) * 16);
+        let Some(limit) = (ipc::MAX_PAYLOAD as usize)
+            .checked_sub(out.ansi.len().saturating_add(placeholder))
+            .filter(|&limit| start < limit)
+        else {
+            break;
+        };
+        let params = kitty::StageParams {
+            image_id,
+            w,
+            h,
+            cols,
+            rows,
+            is_tmux: ctx.is_tmux,
+        };
+        match image::stage_rgba(
+            &scratch.image.render.rgba_buf,
+            params,
+            ctx.is_remote,
+            &mut shm_room,
+            seq,
+            pid,
+            &mut out.apc,
+            &mut scratch.image.b64,
+            &mut scratch.image.png,
+            limit,
+        ) {
+            Ok(()) => {}
+            Err(Error::ResourceLimit) if idx > 0 => break,
+            Err(err) => return Err(err),
+        }
+        out.uploads.push(Upload {
+            image_id,
+            start,
+            end: out.apc.len(),
+        });
+        ctx.emit_graphic(image_id, cols, rows, &mut out.ansi);
+        out.ansi.push(b'\n');
     }
     Ok(())
 }

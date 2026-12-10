@@ -78,7 +78,7 @@ ya pkg add zx0r/ii
 [plugin]
 # Background preloader: caches rendered frames before cursor navigation
 prepend_preloaders = [
-  { url = "*.{md,markdown,mdx,qmd,rmd,ipynb,mmd,mermaid,dot,gv,svg,svgz,tex,latex,typ,typst,chem,mhchem,html,htm,csv,tsv,vl,vega,vega-lite,plotly,zip,jar,whl,tar,tgz,tbz2,txz,tzst}", run = "ii" },
+  { url = "*.{md,markdown,mdx,qmd,rmd,ipynb,mmd,mermaid,dot,gv,svg,svgz,tex,latex,typ,typst,chem,mhchem,html,htm,csv,tsv,vl,vega,vega-lite,plotly,pdf,zip,jar,whl,tar,tgz,tbz2,txz,tzst}", run = "ii" },
 ]
 
 # Tier 0 previewers: high-priority graphic coprocessor
@@ -86,6 +86,8 @@ prepend_previewers = [
   { url = "*.{md,markdown,mdx,qmd,rmd}", run = "ii" },
   { url = "*.ipynb",                     run = "ii" },
   { url = "*.{tex,latex,typ,typst}",     run = "ii" },
+  { mime = "application/pdf",            run = "ii" },
+  { url = "*.pdf",                       run = "ii" },
   { url = "*.{mmd,mermaid,dot,gv,svg,svgz,vl,vega,vega-lite,plotly,chem,mhchem,html,htm}", run = "ii" },
   { url = "*.{csv,tsv}",                 run = "ii" },
   { mime = "application/{*zip,tar,x-tar,gzip,x-bzip2,x-xz,zstd,java-archive}", run = "ii" },

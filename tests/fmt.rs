@@ -556,3 +556,48 @@ fn vega_color_encoding_keeps_independent_sir_compartments() -> Result<(), Error>
     }
     Ok(())
 }
+
+#[test]
+fn pdf_detects_and_composes_showcase() -> Result<(), Error> {
+    let raw = include_bytes!("../showcase/28.pdf");
+    assert_eq!(fmt::detect_kind(raw, ""), Kind::Pdf);
+    assert_eq!(fmt::detect_kind(b"anything", "PDF"), Kind::Pdf);
+    assert_eq!(
+        fmt::pdf::Doc::open(b"not-a-pdf").err(),
+        Some(Error::PdfDecode)
+    );
+
+    let doc = fmt::pdf::Doc::open(raw)?;
+    assert!(doc.page_count() >= 1);
+
+    let mut scratch = ii::compose::ComposeScratch::new();
+    let mut out = ii::compose::ComposeOut::new();
+    let mut seq = 1u32;
+    let ctx = ii::compose::ComposeCtx {
+        cell_w: 9,
+        cell_h: 18,
+        cols: 80,
+        rows: 24,
+        max_w: 720,
+        palette: &DARK,
+        is_tmux: false,
+        is_remote: true,
+        skip_lines: 0,
+        max_lines: 24,
+        explicit_graphics: false,
+    };
+    ii::compose::render_file(
+        raw,
+        Kind::Pdf,
+        ctx,
+        None,
+        &mut scratch,
+        &mut seq,
+        1,
+        &mut out,
+    )?;
+    assert_eq!(out.uploads.len(), doc.page_count());
+    assert_ne!(out.apc.len(), 0);
+    assert_ne!(out.ansi.len(), 0);
+    Ok(())
+}

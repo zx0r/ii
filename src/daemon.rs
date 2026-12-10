@@ -518,7 +518,7 @@ fn handle_preview_file(
             .preview
             .uploads
             .sort_unstable_by_key(|upload| upload.image_id);
-        if state.preview.apc.len() + state.preview.ansi.len() <= 32 * 1024 * 1024 {
+        if state.preview.apc.len() + state.preview.ansi.len() <= MAX_FRAME_BYTES {
             state.preview_key = Some(key);
         }
     }

@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-10
+
+### Added
+
+- **Pure-Rust PDF Rendering**: Added `Kind::Pdf` (`.pdf` extension and `%PDF-` magic sniffing) backed by `hayro 0.10.0` (`vello_cpu` SIMD) with opaque white-background rasterization, per-page L2 disk caching, and `MAX_PAYLOAD` budget bounding for terminal and Yazi previews.
+
+### Changed
+
+- **Daemon Preview Cache**: Raised `PreviewFile` cache retention threshold to `MAX_FRAME_BYTES` (64 MiB) so large multi-page PDFs stay cached across scroll frames without re-rasterization.
+
 ## [0.1.1] - 2026-11-30
 
 ### Changed
@@ -31,6 +41,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Sans-I/O Architecture**: Core foundation for flat `Error` enum, `Cfg`/`Viewport` primitives, and terminal cell geometry metrics (`TIOCGWINSZ`).
 - **Scratch Arena & IR**: 16 B `Span`, 4-bit `Kind` LUT, and frame-local arena memory management.
 
+[0.1.2]: https://github.com/zx0r/ii/releases/tag/v0.1.2
 [0.1.1]: https://github.com/zx0r/ii/releases/tag/v0.1.1
 [0.1.0]: https://github.com/zx0r/ii/releases/tag/v0.1.0
 [0.0.0]: https://github.com/zx0r/ii/releases/tag/v0.0.0

@@ -54,8 +54,8 @@ impl Doc {
         if !pw.is_finite() || !ph.is_finite() || pw <= 0.0 || ph <= 0.0 {
             return Err(Error::PdfDecode);
         }
-        let target_w = f32::from(max_w.clamp(1, 1440));
-        let scale = (target_w / pw).min(2048.0 / ph).clamp(0.25, 2.0);
+        let target_w = f32::from(max_w.clamp(1, 960));
+        let scale = (target_w / pw).min(1280.0 / ph).clamp(0.25, 1.25);
         let pixmap = render(
             page,
             cache,
